@@ -20,7 +20,9 @@ from .model import (
     IMAGENET_STD,
     DepthPro2,
     DepthStream,
+    FOVEstimator,
     detect_arch_from_state_dict,
+    median_focal_length_px,
 )
 
 logger = logging.getLogger("AppleDepthPro2")
@@ -57,6 +59,10 @@ def _resolve_dtype(dtype_choice: str, device: torch.device) -> torch.dtype:
 
 def focal_length_mm_to_px(width: int, height: int, f_mm: float) -> float:
     return float(f_mm) * math.hypot(float(width), float(height)) / math.hypot(36.0, 24.0)
+
+
+def focal_length_px_to_mm(width: int, height: int, f_px: float) -> float:
+    return float(f_px) * math.hypot(36.0, 24.0) / math.hypot(float(width), float(height))
 
 
 def _normalize_imagenet(images_bhwc: torch.Tensor, device: torch.device) -> torch.Tensor:
@@ -270,11 +276,91 @@ class DepthPro2Model:
         inv_all = torch.stack(inv_list, dim=0)
         depth_all = torch.stack(depth_list, dim=0) if len(depth_list) == T else None
         f_val = float(f_px_out) if f_px_out is not None else 0.0
+        f_mm = focal_length_px_to_mm(W, H, f_val) if f_val > 0.0 else 0.0
         fov_deg = math.degrees(2.0 * math.atan((min(W, H) * 0.5) / f_val)) if f_val > 0.0 else 0.0
 
         return {
             "inverse_depth": inv_all,
             "metric_depth": depth_all,
             "focal_length_px": f_val,
+            "focal_length_mm": f_mm,
             "fov_deg": fov_deg,
+        }
+
+
+def _load_fov_state_dict(checkpoint_path: str) -> dict[str, torch.Tensor]:
+    """Load standalone FoV weights (or extract only `fov.*` from a bundled Depth Pro 2 checkpoint)."""
+    if checkpoint_path.endswith(".safetensors"):
+        from safetensors import safe_open
+
+        sd: dict[str, torch.Tensor] = {}
+        with safe_open(checkpoint_path, framework="pt", device="cpu") as f:
+            keys = list(f.keys())
+            has_prefix = any(k.startswith("fov.") for k in keys)
+            for k in keys:
+                if has_prefix:
+                    if k.startswith("fov."):
+                        sd[k[4:]] = f.get_tensor(k)
+                else:
+                    sd[k] = f.get_tensor(k)
+        return sd
+
+    raw = comfy.utils.load_torch_file(checkpoint_path, safe_load=True)
+    if any(k.startswith("fov.") for k in raw):
+        return {k[4:]: v for k, v in raw.items() if k.startswith("fov.")}
+    return dict(raw)
+
+
+class DepthPro2FoVModel:
+    """Lightweight standalone ComfyUI ModelPatcher wrapper for Apple Depth Pro 2's FoV estimator (~45 MB)."""
+
+    def __init__(self, checkpoint_path: str, dtype: str = "auto"):
+        self.checkpoint_path = checkpoint_path
+        self.load_device = comfy.model_management.get_torch_device()
+        self.offload_device = comfy.model_management.unet_offload_device()
+        self.dtype = _resolve_dtype(dtype, self.load_device)
+
+        logger.info("Loading Apple Depth Pro 2 FoV model from %s (dtype=%s)", checkpoint_path, self.dtype)
+        sd = _load_fov_state_dict(checkpoint_path)
+        if not sd or "head.out.weight" not in sd:
+            raise ValueError(
+                f"Checkpoint '{checkpoint_path}' does not contain Depth Pro 2 FoV weights "
+                "(expected depthpro2_focal_bf16.safetensors or a bundled Depth Pro 2 file)."
+            )
+
+        model = FOVEstimator(dtype=self.dtype, device=self.offload_device, operations=comfy.ops.manual_cast)
+        missing, unexpected = model.load_state_dict(sd, strict=False, assign=False)
+        del sd
+        if missing:
+            raise RuntimeError(f"Depth Pro 2 FoV checkpoint is missing required keys: {missing[:10]}")
+        if unexpected:
+            logger.debug("Ignored %d unexpected keys in Depth Pro 2 FoV checkpoint", len(unexpected))
+
+        model.eval().to(device=self.offload_device, dtype=self.dtype)
+        self.model = model
+        self.patcher = comfy.model_patcher.ModelPatcher(
+            self.model,
+            load_device=self.load_device,
+            offload_device=self.offload_device,
+        )
+
+    @torch.no_grad()
+    def estimate(self, images: torch.Tensor, max_frames: int = 16) -> dict[str, float]:
+        """Estimate camera focal length & FoV for an image or video batch (T, H, W, 3) in [0, 1]."""
+        comfy.model_management.load_models_gpu([self.patcher], memory_required=256 * 1024 * 1024)
+        device = self.load_device
+        T, H, W, _ = images.shape
+        n = min(T, max(1, int(max_frames)))
+        x = _normalize_imagenet(images[:n], device)
+        fov_hv = self.model(x, compute_dtype=self.dtype)  # (n, 2): [hfov_deg, vfov_deg]
+        hfov_deg, vfov_deg = fov_hv.median(dim=0).values.tolist()
+        f_px = float(median_focal_length_px(fov_hv, H, W).item())
+        f_mm = focal_length_px_to_mm(W, H, f_px)
+        fov_short = math.degrees(2.0 * math.atan((min(W, H) * 0.5) / f_px))
+        return {
+            "focal_length_mm": f_mm,
+            "focal_length_px": f_px,
+            "fov_deg": fov_short,
+            "hfov_deg": float(hfov_deg),
+            "vfov_deg": float(vfov_deg),
         }

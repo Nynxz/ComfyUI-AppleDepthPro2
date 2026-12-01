@@ -1,4 +1,4 @@
-"""ComfyUI V3 nodes for Apple Depth Pro 2 (sharp & temporally consistent metric monocular depth)."""
+"""ComfyUI V3 nodes for Apple Depth Pro 2 (metric depth + standalone focal length / FoV estimation)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from comfy.ldm.colormap import turbo
 from comfy_api.latest import IO
 
 from .loader import (
+    DepthPro2FoVModel,
     DepthPro2Model,
     list_geometry_models,
     normalize_depth_for_display,
@@ -16,6 +17,7 @@ from .loader import (
 
 CAT = "image/geometry estimation"
 DepthPro2ModelType = IO.Custom("DEPTH_PRO_2_MODEL")
+DepthPro2FoVModelType = IO.Custom("DEPTH_PRO_2_FOV_MODEL")
 
 
 class LoadDepthPro2Model(IO.ComfyNode):
@@ -77,7 +79,7 @@ class DepthPro2Infer(IO.ComfyNode):
             search_aliases=["depth pro 2", "apple depth", "metric video depth", "monocular depth", "video depth"],
             description="Estimate sharp, temporally consistent metric depth at full input resolution from a single "
                         "image or a video batch using Apple Depth Pro 2. Outputs a visualized depth IMAGE, raw "
-                        "metric depth in metres (MASK), estimated focal length (px), and vertical FoV (degrees).",
+                        "metric depth in metres (MASK), focal length (px and 35mm-eq mm), and FoV (degrees).",
             inputs=[
                 DepthPro2ModelType.Input("model"),
                 IO.Image.Input(
@@ -176,6 +178,10 @@ class DepthPro2Infer(IO.ComfyNode):
                     display_name="fov_deg",
                     tooltip="Field of view in degrees over the shorter axis (compatible with Create Camera Info).",
                 ),
+                IO.Float.Output(
+                    display_name="focal_length_mm",
+                    tooltip="35mm-equivalent focal length in mm (plugs directly into Apple SHARP Image to Splat).",
+                ),
             ],
         )
 
@@ -223,7 +229,95 @@ class DepthPro2Infer(IO.ComfyNode):
             depth_img = vis.unsqueeze(-1).expand(-1, -1, -1, 3).contiguous().float()
 
         metric_out = metric if metric is not None else inv
-        return IO.NodeOutput(depth_img, metric_out.float(), float(res["focal_length_px"]), float(res["fov_deg"]))
+        return IO.NodeOutput(
+            depth_img,
+            metric_out.float(),
+            float(res["focal_length_px"]),
+            float(res["fov_deg"]),
+            float(res["focal_length_mm"]),
+        )
 
 
-NODES = [LoadDepthPro2Model, DepthPro2Infer]
+class LoadDepthPro2FoVModel(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="AppleDepthPro2_LoadFoVModel",
+            display_name="Load Apple Depth Pro 2 FoV Model",
+            category=CAT,
+            search_aliases=["depth pro 2 focal", "fov loader", "focal length model", "apple focal"],
+            description="Load Apple Depth Pro 2's lightweight (~45 MB) focal-length / FoV estimator without loading "
+                        "a full depth backbone. Accepts either depthpro2_focal_bf16.safetensors or any bundled "
+                        "depthpro2_*_bf16.safetensors (reads only the fov.* tensors from safetensors).",
+            inputs=[
+                IO.Combo.Input(
+                    "model_name",
+                    options=list_geometry_models(),
+                    tooltip="depthpro2_focal_bf16.safetensors (or any bundled Depth Pro 2 checkpoint) in models/geometry_estimation/.",
+                ),
+                IO.Combo.Input(
+                    "dtype",
+                    options=["auto", "bf16", "fp16", "fp32"],
+                    default="auto",
+                    tooltip="auto uses bf16 on GPU and fp32 on CPU. The FoV head always runs in fp32.",
+                ),
+            ],
+            outputs=[DepthPro2FoVModelType.Output(display_name="fov_model")],
+        )
+
+    @classmethod
+    def execute(cls, model_name: str, dtype: str = "auto") -> IO.NodeOutput:
+        return IO.NodeOutput(DepthPro2FoVModel(resolve_checkpoint_path(model_name), dtype=dtype))
+
+
+class DepthPro2EstimateFoV(IO.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return IO.Schema(
+            node_id="AppleDepthPro2_EstimateFoV",
+            display_name="Apple Depth Pro 2 Estimate FoV",
+            category=CAT,
+            search_aliases=["estimate focal length", "estimate fov", "camera focal length", "sharp focal length", "depth pro 2 focal"],
+            description="Estimate camera focal length and field of view from a single image or video in a few "
+                        "milliseconds (~45 MB VRAM). Connect focal_length_mm directly to Apple SHARP Image to Splat "
+                        "for accurate metric scale on AI-generated or EXIF-less images, or fov_deg to Create Camera Info.",
+            inputs=[
+                DepthPro2FoVModelType.Input("fov_model"),
+                IO.Image.Input("images", tooltip="Single image or video batch (median FoV taken over up to max_frames)."),
+                IO.Int.Input(
+                    "max_frames",
+                    default=16,
+                    min=1,
+                    max=64,
+                    advanced=True,
+                    tooltip="Maximum number of frames sampled from a video batch for the median FoV estimate.",
+                ),
+            ],
+            outputs=[
+                IO.Float.Output(
+                    display_name="focal_length_mm",
+                    tooltip="35mm-equivalent focal length in mm — plug directly into Apple SHARP Image to Splat.",
+                ),
+                IO.Float.Output(display_name="focal_length_px", tooltip="Focal length in pixels of the input image."),
+                IO.Float.Output(
+                    display_name="fov_deg",
+                    tooltip="Field of view in degrees over the shorter axis (compatible with Create Camera Info / Render Splat).",
+                ),
+                IO.Float.Output(display_name="hfov_deg", tooltip="Horizontal field of view in degrees."),
+                IO.Float.Output(display_name="vfov_deg", tooltip="Vertical field of view in degrees."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, fov_model: DepthPro2FoVModel, images: torch.Tensor, max_frames: int = 16) -> IO.NodeOutput:
+        res = fov_model.estimate(images, max_frames=max_frames)
+        return IO.NodeOutput(
+            res["focal_length_mm"],
+            res["focal_length_px"],
+            res["fov_deg"],
+            res["hfov_deg"],
+            res["vfov_deg"],
+        )
+
+
+NODES = [LoadDepthPro2Model, DepthPro2Infer, LoadDepthPro2FoVModel, DepthPro2EstimateFoV]

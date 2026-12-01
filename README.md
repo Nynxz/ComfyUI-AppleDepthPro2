@@ -50,7 +50,7 @@ Loads any Depth Pro 2 checkpoint (`S`, `B`, `L`, `H+`) from `models/geometry_est
 - `fov_model` (advanced): `bundled` (uses `fov.*` inside the main checkpoint), `none` (skip FoV), or pick a separate FoV checkpoint file in `models/geometry_estimation/`.
 
 ### Apple Depth Pro 2 (`AppleDepthPro2_Infer`)
-`DEPTH_PRO_2_MODEL` + `IMAGE` → `IMAGE` (`depth`), `MASK` (`metric_depth` in metres), `FLOAT` (`focal_length_px`), `FLOAT` (`fov_deg`)
+`DEPTH_PRO_2_MODEL` + `IMAGE` → `IMAGE` (`depth`), `MASK` (`metric_depth` in metres), `FLOAT` (`focal_length_px`), `FLOAT` (`fov_deg`), `FLOAT` (`focal_length_mm`)
 - **`mode`**:
   - `video_buffered` — overlapping windows (`window` frames, `overlap` cross-fade) for steadiest video depth; single images run in one pass.
   - `video_unbuffered` — causal KV-cache streaming (lower peak VRAM on high-res videos).
@@ -58,3 +58,9 @@ Loads any Depth Pro 2 checkpoint (`S`, `B`, `L`, `H+`) from `models/geometry_est
 - **`normalize`**: `video` (consistent clip-wide inverse-depth scale), `frame` (per-frame), `metric_range` (maps `[min_depth_m, max_depth_m]` metres to `[1, 0]`), or `none`.
 - **`colormap`**: `grayscale` or ComfyUI's native `turbo` colormap (`near = bright / warm`, flip with `invert`).
 - **`focal_length_mm`** (advanced): `0` auto-estimates via Depth Pro 2's FoV head; set a 35mm-equivalent focal length to override.
+
+### Load Apple Depth Pro 2 FoV Model (`AppleDepthPro2_LoadFoVModel`) & Estimate FoV (`AppleDepthPro2_EstimateFoV`)
+Lightweight standalone focal-length / FoV estimation (~45 MB VRAM, ~4 ms) without loading a depth backbone:
+- **Load Apple Depth Pro 2 FoV Model** loads `depthpro2_focal_bf16.safetensors` (or reads *only* the `fov.*` tensors from any bundled `depthpro2_*_bf16.safetensors` file without loading the depth weights).
+- **Apple Depth Pro 2 Estimate FoV** (`DEPTH_PRO_2_FOV_MODEL` + `IMAGE` → `focal_length_mm`, `focal_length_px`, `fov_deg`, `hfov_deg`, `vfov_deg`).
+- **Tip for `ComfyUI-AppleSharp`:** wire `focal_length_mm` straight into **Apple SHARP Image to Splat**'s `focal_length_mm` input so AI-generated or EXIF-less images get accurate metric perspective automatically!

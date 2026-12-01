@@ -52,7 +52,8 @@
         {"name": "depth", "type": "IMAGE", "links": [3, 4]},
         {"name": "metric_depth", "type": "MASK", "links": []},
         {"name": "focal_length_px", "type": "FLOAT", "links": []},
-        {"name": "fov_deg", "type": "FLOAT", "links": []}
+        {"name": "fov_deg", "type": "FLOAT", "links": []},
+        {"name": "focal_length_mm", "type": "FLOAT", "links": []}
       ],
       "properties": {"Node name for S&R": "AppleDepthPro2_Infer"},
       "widgets_values": ["video_buffered", 16, 4, "video", "turbo", false, 0.0, 0.1, 100.0, 0.0]
