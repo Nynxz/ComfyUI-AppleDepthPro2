@@ -1,0 +1,14 @@
+ComfyUI-AppleDepthPro2
+Native ComfyUI implementation of Depth Pro 2 (Sharp and Temporally Consistent Metric Monocular Depth)
+by Apple AI/ML Research (https://github.com/apple-aiml-research/ml-depth-pro-2).
+
+The neural network architecture in apple_depth_pro_2/dinov3.py and apple_depth_pro_2/model.py
+(DINOv3 EVA encoder with 2D RoPE and cross-frame attention, DPT decoder, FoV estimator, and
+buffered / KV-cache unbuffered video streaming) is ported from Apple's ml-depth-pro-2 reference
+implementation (Copyright (C) 2026 Apple Inc. All Rights Reserved, Apple Sample Code License)
+to pure PyTorch and ComfyUI's native ops, ModelPatcher, and attention stack.
+
+Model weights (depthpro2-{s,b,l,h} and depthpro2-fov from https://huggingface.co/apple/DepthPro2):
+"Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research
+Model License Agreement." (Research Purposes only; see LICENSE_MODEL in
+https://github.com/apple-aiml-research/ml-depth-pro-2).

@@ -1,0 +1,60 @@
+# ComfyUI-AppleDepthPro2
+
+Native ComfyUI implementation of **[Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2)** (*Sharp and Temporally Consistent Metric Monocular Depth*): full-resolution, edge-sharp, temporally consistent metric depth estimation for both single images and videos directly inside ComfyUI.
+
+- **Zero extra requirements.** Pure PyTorch & ComfyUI — no `timm`, `av`, `pillow-heif`, `matplotlib`, or `click`.
+- **Native ComfyUI model & memory management.** Every layer uses `comfy.ops.manual_cast`, ComfyUI's `optimized_attention`, and `ModelPatcher` (`load_models_gpu`), so Depth Pro 2 offloads cleanly alongside image/video generation models and respects Cancel interrupts.
+- **All four model sizes auto-detected.** Drop any S (24M), B (97M), L (334M), or H+ (872M, SwiGLU) `.safetensors` or `.pt` file into `ComfyUI/models/geometry_estimation/` — the loader detects the architecture and whether the FoV estimator is bundled automatically. No auto-downloading.
+- **Image + video modes.** Supports single images, temporally consistent overlapping-window video (`video_buffered`), low-VRAM causal KV-cache streaming (`video_unbuffered`), and independent image batches (`independent_images`).
+
+## Install
+
+Clone into `ComfyUI/custom_nodes` and restart ComfyUI:
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/Nynxz/ComfyUI-AppleDepthPro2
+```
+
+## Model Weights
+
+Place converted `.safetensors` (recommended, with FoV bundled) or Apple's original `.pt` files in ComfyUI's built-in `models/geometry_estimation/` folder (`extra_model_paths.yaml` is honored automatically).
+
+| Model | Params | `bf16` + FoV `.safetensors` | Original Apple `.pt` |
+|---|---|---|---|
+| **S** (`depthpro2-s`) | 24M + 24M FoV | ~95 MB | [depthpro2-s](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-s-bgcc6f8bg3.pt) |
+| **B** (`depthpro2-b`) | 97M + 24M FoV | ~241 MB | [depthpro2-b](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-b-xb7m9egktw.pt) |
+| **L** (`depthpro2-l`) | 334M + 24M FoV | ~715 MB | [depthpro2-l](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-l-tegstu7fim.pt) |
+| **H+** (`depthpro2-h`) | 872M + 24M FoV | ~1.79 GB | [depthpro2-h](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-h-eivtm5w7m5.pt) |
+| **FoV** (shared) | 24M | *(bundled above)* | [depthpro2-fov](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-fov-ew55zg4kq7.pt) |
+
+### Converting Apple's `.pt` Weights to Self-Contained `.safetensors`
+
+`scripts/convert.py` converts any Depth Pro 2 size and bundles the shared FoV estimator into a single `.safetensors` file:
+
+```bash
+python scripts/convert.py \
+  --input depthpro2-h-eivtm5w7m5.pt \
+  --fov depthpro2-fov-ew55zg4kq7.pt \
+  --output ComfyUI/models/geometry_estimation/depthpro2_h_bf16.safetensors \
+  --dtype bf16
+```
+
+> **Model license note:** Apple's Depth Pro 2 weights are licensed under the Apple Machine Learning Research Model License Agreement (Research Purposes only). See [NOTICE](NOTICE) and Apple's `LICENSE_MODEL`.
+
+## Nodes (`image/geometry estimation`)
+
+### Load Apple Depth Pro 2 Model (`AppleDepthPro2_LoadModel`)
+Loads any Depth Pro 2 checkpoint (`S`, `B`, `L`, `H+`) from `models/geometry_estimation/` into a `ModelPatcher`-managed `DEPTH_PRO_2_MODEL`.
+- `dtype`: `auto` (`bf16` on GPU per Apple's paper, `fp32` on CPU), `bf16`, `fp16`, `fp32`. The inverse-depth head and FoV head always run in `fp32`.
+- `fov_model` (advanced): `bundled` (uses `fov.*` inside the main checkpoint), `none` (skip FoV), or pick a separate FoV checkpoint file in `models/geometry_estimation/`.
+
+### Apple Depth Pro 2 (`AppleDepthPro2_Infer`)
+`DEPTH_PRO_2_MODEL` + `IMAGE` → `IMAGE` (`depth`), `MASK` (`metric_depth` in metres), `FLOAT` (`focal_length_px`), `FLOAT` (`fov_deg`)
+- **`mode`**:
+  - `video_buffered` — overlapping windows (`window` frames, `overlap` cross-fade) for steadiest video depth; single images run in one pass.
+  - `video_unbuffered` — causal KV-cache streaming (lower peak VRAM on high-res videos).
+  - `independent_images` — processes unrelated images in a batch independently with no cross-frame attention.
+- **`normalize`**: `video` (consistent clip-wide inverse-depth scale), `frame` (per-frame), `metric_range` (maps `[min_depth_m, max_depth_m]` metres to `[1, 0]`), or `none`.
+- **`colormap`**: `grayscale` or ComfyUI's native `turbo` colormap (`near = bright / warm`, flip with `invert`).
+- **`focal_length_mm`** (advanced): `0` auto-estimates via Depth Pro 2's FoV head; set a 35mm-equivalent focal length to override.
