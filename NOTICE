@@ -8,7 +8,8 @@ buffered / KV-cache unbuffered video streaming) is ported from Apple's ml-depth-
 implementation (Copyright (C) 2026 Apple Inc. All Rights Reserved, Apple Sample Code License)
 to pure PyTorch and ComfyUI's native ops, ModelPatcher, and attention stack.
 
-Model weights (depthpro2-{s,b,l,h} and depthpro2-fov from https://huggingface.co/apple/DepthPro2):
+Model weights (depthpro2-{s,b,l,h} and depthpro2-fov from https://huggingface.co/apple/DepthPro2,
+converted to self-contained bf16 safetensors at https://huggingface.co/nynxz/ml-depth-pro-2 via scripts/convert.py):
 "Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research
 Model License Agreement." (Research Purposes only; see LICENSE_MODEL in
 https://github.com/apple-aiml-research/ml-depth-pro-2).

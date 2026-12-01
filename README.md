@@ -18,15 +18,15 @@ git clone https://github.com/Nynxz/ComfyUI-AppleDepthPro2
 
 ## Model Weights
 
-Place converted `.safetensors` (recommended, with FoV bundled) or Apple's original `.pt` files in ComfyUI's built-in `models/geometry_estimation/` folder (`extra_model_paths.yaml` is honored automatically).
+Download the converted self-contained `bf16` `.safetensors` files (with FoV bundled) from **[nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2)** and place them in ComfyUI's built-in `models/geometry_estimation/` folder (`extra_model_paths.yaml` is honored automatically).
 
-| Model | Params | `bf16` + FoV `.safetensors` | Original Apple `.pt` |
-|---|---|---|---|
-| **S** (`depthpro2-s`) | 24M + 24M FoV | ~95 MB | [depthpro2-s](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-s-bgcc6f8bg3.pt) |
-| **B** (`depthpro2-b`) | 97M + 24M FoV | ~241 MB | [depthpro2-b](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-b-xb7m9egktw.pt) |
-| **L** (`depthpro2-l`) | 334M + 24M FoV | ~715 MB | [depthpro2-l](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-l-tegstu7fim.pt) |
-| **H+** (`depthpro2-h`) | 872M + 24M FoV | ~1.79 GB | [depthpro2-h](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-h-eivtm5w7m5.pt) |
-| **FoV** (shared) | 24M | *(bundled above)* | [depthpro2-fov](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-fov-ew55zg4kq7.pt) |
+| Model | Params | File (`models/geometry_estimation/`) | Size | Download |
+|---|---|---|---|---|
+| **S** (`depthpro2-s`) | 24M + FoV | `depthpro2_s_bf16.safetensors` | 91 MB | [nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2) |
+| **B** (`depthpro2-b`) | 97M + FoV | `depthpro2_b_bf16.safetensors` | 229 MB | [nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2) |
+| **L** (`depthpro2-l`) | 334M + FoV | `depthpro2_l_bf16.safetensors` | 682 MB | [nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2) |
+| **H+** (`depthpro2-h`) | 872M + FoV | `depthpro2_h_bf16.safetensors` | 1.71 GB | [nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2) |
+| **FoV** (standalone) | 24M | `depthpro2_focal_bf16.safetensors` | 45 MB | [nynxz/ml-depth-pro-2](https://huggingface.co/nynxz/ml-depth-pro-2) *(only needed with unbundled upstream checkpoints)* |
 
 ### Converting Apple's `.pt` Weights to Self-Contained `.safetensors`
 
